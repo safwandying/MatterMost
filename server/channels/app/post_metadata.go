@@ -360,8 +360,8 @@ func (a *App) SanitizePostMetadataForUser(rctx request.CTX, post *model.Post, us
 	// sanitizeChannelMentionsForUser returns immediately if no channel mentions exist
 	post = a.sanitizeChannelMentionsForUser(rctx, post, userID)
 
-	// Strip file attachments denied by ABAC — covers both the post and permalink embeds.
-	if post.Metadata != nil {
+	// Strip file attachments if user lacks ABAC download permission
+	if post.Metadata != nil && len(post.Metadata.Files) > 0 {
 		a.sanitizeFileAttachmentsForUser(rctx, post, userID)
 	}
 

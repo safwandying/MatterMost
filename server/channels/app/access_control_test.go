@@ -6,6 +6,7 @@ package app
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/shared/request"
@@ -1424,5 +1425,124 @@ func TestHasPermissionToFileAction(t *testing.T) {
 
 		result := th.App.HasPermissionToFileAction(th.Context, th.BasicUser.Id, th.BasicUser.Roles, th.BasicChannel.Id, model.AccessControlPolicyActionDownloadFileAttachment)
 		assert.True(t, result)
+	})
+}
+
+func waitForWSMessage(t *testing.T, messages <-chan *model.WebSocketEvent, expectedType model.WebsocketEventType, timeout time.Duration) *model.WebSocketEvent {
+	t.Helper()
+	select {
+	case msg := <-messages:
+		require.Equal(t, expectedType, msg.EventType())
+		return msg
+	case <-time.After(timeout):
+		require.Fail(t, "timed out waiting for WebSocket event", "expected %s within %s", expectedType, timeout)
+		return nil
+	}
+}
+
+func assertNoWSMessage(t *testing.T, messages <-chan *model.WebSocketEvent, timeout time.Duration) {
+	t.Helper()
+	select {
+	case msg := <-messages:
+		require.Fail(t, "unexpected WS event received", "got %s", msg.EventType())
+	case <-time.After(timeout):
+	}
+}
+
+func TestPermissionPolicyWebSocketBroadcast(t *testing.T) {
+	th := Setup(t).InitBasic(t)
+
+	userID := th.BasicUser.Id
+	wsEventTypes := []model.WebsocketEventType{model.WebsocketEventPermissionPolicyUpdated}
+
+	t.Run("CreateOrUpdate broadcasts for permission policy", func(t *testing.T) {
+		messages, closeWS := connectFakeWebSocket(t, th, userID, "", wsEventTypes)
+		defer closeWS()
+
+		policy := &model.AccessControlPolicy{
+			ID:      model.NewId(),
+			Type:    model.AccessControlPolicyTypePermission,
+			Name:    "Test Permission Policy",
+			Version: model.AccessControlPolicyVersionV0_3,
+			Rules: []model.AccessControlPolicyRule{
+				{Actions: []string{"download_file_attachment"}, Expression: "true"},
+			},
+			Roles: []string{"system_user"},
+		}
+
+		mockAC := &mocks.AccessControlServiceInterface{}
+		th.App.Srv().ch.AccessControl = mockAC
+		mockAC.On("SavePolicy", mock.AnythingOfType("*request.Context"), mock.AnythingOfType("*model.AccessControlPolicy")).Return(policy, nil)
+
+		_, appErr := th.App.CreateOrUpdateAccessControlPolicy(th.Context, policy)
+		require.Nil(t, appErr)
+
+		waitForWSMessage(t, messages, model.WebsocketEventPermissionPolicyUpdated, 5*time.Second)
+	})
+
+	t.Run("CreateOrUpdate does not broadcast for parent policy", func(t *testing.T) {
+		messages, closeWS := connectFakeWebSocket(t, th, userID, "", wsEventTypes)
+		defer closeWS()
+
+		policy := &model.AccessControlPolicy{
+			ID:      model.NewId(),
+			Type:    model.AccessControlPolicyTypeParent,
+			Name:    "Test Parent Policy",
+			Version: model.AccessControlPolicyVersionV0_3,
+			Rules: []model.AccessControlPolicyRule{
+				{Actions: []string{"membership"}, Expression: "true"},
+			},
+		}
+
+		mockAC := &mocks.AccessControlServiceInterface{}
+		th.App.Srv().ch.AccessControl = mockAC
+		mockAC.On("SavePolicy", mock.AnythingOfType("*request.Context"), mock.AnythingOfType("*model.AccessControlPolicy")).Return(policy, nil)
+
+		_, appErr := th.App.CreateOrUpdateAccessControlPolicy(th.Context, policy)
+		require.Nil(t, appErr)
+
+		assertNoWSMessage(t, messages, 200*time.Millisecond)
+	})
+
+	t.Run("Delete broadcasts for permission policy", func(t *testing.T) {
+		messages, closeWS := connectFakeWebSocket(t, th, userID, "", wsEventTypes)
+		defer closeWS()
+
+		policyID := model.NewId()
+		policy := &model.AccessControlPolicy{
+			ID:   policyID,
+			Type: model.AccessControlPolicyTypePermission,
+		}
+
+		mockAC := &mocks.AccessControlServiceInterface{}
+		th.App.Srv().ch.AccessControl = mockAC
+		mockAC.On("GetPolicy", mock.AnythingOfType("*request.Context"), policyID).Return(policy, nil)
+		mockAC.On("DeletePolicy", mock.AnythingOfType("*request.Context"), policyID).Return(nil)
+
+		appErr := th.App.DeleteAccessControlPolicy(th.Context, policyID)
+		require.Nil(t, appErr)
+
+		waitForWSMessage(t, messages, model.WebsocketEventPermissionPolicyUpdated, 5*time.Second)
+	})
+
+	t.Run("Delete does not broadcast for channel policy", func(t *testing.T) {
+		messages, closeWS := connectFakeWebSocket(t, th, userID, "", wsEventTypes)
+		defer closeWS()
+
+		policyID := model.NewId()
+		policy := &model.AccessControlPolicy{
+			ID:   policyID,
+			Type: model.AccessControlPolicyTypeChannel,
+		}
+
+		mockAC := &mocks.AccessControlServiceInterface{}
+		th.App.Srv().ch.AccessControl = mockAC
+		mockAC.On("GetPolicy", mock.AnythingOfType("*request.Context"), policyID).Return(policy, nil)
+		mockAC.On("DeletePolicy", mock.AnythingOfType("*request.Context"), policyID).Return(nil)
+
+		appErr := th.App.DeleteAccessControlPolicy(th.Context, policyID)
+		require.Nil(t, appErr)
+
+		assertNoWSMessage(t, messages, 200*time.Millisecond)
 	})
 }
