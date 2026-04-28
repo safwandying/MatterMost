@@ -9,6 +9,17 @@ export {getBlobFromAsset, getFileFromAsset} from './file';
 export {decomposeKorean, koreanTestPhrase, typeHangulCharacterWithIme, typeHangulWithIme} from './ime';
 export {duration, getRandomId, wait, newTestPassword} from './util';
 export {LicenseSkus, appsPluginId, callsPluginId, playbooksPluginId} from './constant';
+export {
+    configureAIPlugin,
+    installAIPlugin,
+    shouldSkipAITests,
+    createPageViaDraft,
+    getAdminClient,
+    createRandomTeam,
+    createRandomUser,
+    getOnPremServerConfig,
+    makeClient,
+} from './server';
 
 export {
     ChannelsPage,

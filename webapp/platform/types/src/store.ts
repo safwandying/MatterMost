@@ -18,15 +18,16 @@ import type {HostedCustomerState} from './hosted_customer';
 import type {IntegrationsState} from './integrations';
 import type {JobsState} from './jobs';
 import type {LimitsState} from './limits';
-import type {PostsState} from './posts';
+import type {Post, PostsState} from './posts';
 import type {PreferenceType} from './preferences';
-import type {PropertiesState} from './properties';
+import type {SelectPropertyField, PropertiesState} from './properties';
 import type {Recap} from './recaps';
 import type {
     AdminRequestsStatuses, ChannelsRequestsStatuses,
     FilesRequestsStatuses, GeneralRequestsStatuses,
     PostsRequestsStatuses, RolesRequestsStatuses,
     TeamsRequestsStatuses, UsersRequestsStatuses,
+    WikiRequestsStatuses,
 } from './requests';
 import type {Role} from './roles';
 import type {ScheduledPostsState} from './schedule_post';
@@ -102,6 +103,25 @@ export type GlobalState = {
             remotesByRemoteId?: Record<string, RemoteClusterInfo>;
         };
         contentFlagging: ContentFlaggingState;
+        pages: {
+            byId: Record<string, Post>;
+            byWiki: Record<string, string[]>;
+            lastPagesInvalidated: Record<string, number>;
+            lastDraftsInvalidated: Record<string, number>;
+            publishedDraftTimestamps: Record<string, number>;
+            deletedDraftTimestamps: Record<string, number>;
+        };
+        wikiPages: SelectPropertyField | null;
+        wikis: {
+            byChannel: Record<string, string[]>;
+            byId: Record<string, any>;
+        };
+        activeEditors: {
+            byPageId: Record<string, Record<string, {
+                userId: string;
+                lastActivity: number;
+            }>>;
+        };
         properties: PropertiesState;
     };
     errors: any[];
@@ -114,6 +134,7 @@ export type GlobalState = {
         admin: AdminRequestsStatuses;
         files: FilesRequestsStatuses;
         roles: RolesRequestsStatuses;
+        wiki: WikiRequestsStatuses;
     };
     websocket: {
         connected: boolean;

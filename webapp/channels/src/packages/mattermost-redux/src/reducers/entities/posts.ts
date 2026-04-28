@@ -25,6 +25,12 @@ import {Posts} from 'mattermost-redux/constants';
 import {PostTypes as PostTypeConstants} from 'mattermost-redux/constants/posts';
 import {comparePosts, isPermalink, shouldUpdatePost} from 'mattermost-redux/utils/post_utils';
 
+// Non-post types excluded from the posts object store (entities.posts.posts)
+// and from the channel-feed order arrays (postsInChannel). Pages live in
+// entities.pages.byId instead. Extend this set when introducing new post-like
+// types (e.g. Boards cards) that must not leak into the post feed.
+const NON_POST_TYPES = new Set<string>([PostTypeConstants.PAGE]);
+
 export function removeUnneededMetadata(post: Post) {
     if (!post.metadata) {
         return post;
@@ -207,11 +213,19 @@ export function handlePosts(state: IDMappedObjects<Post> = {}, action: MMReduxAc
     switch (action.type) {
     case PostTypes.RECEIVED_POST:
     case PostTypes.RECEIVED_NEW_POST: {
-        return handlePostReceived({...state}, action.data);
+        // posts reducer — reject non-post objects (pages, future boards cards)
+        if (NON_POST_TYPES.has(action.data?.type)) {
+            return state;
+        }
+        const result = handlePostReceived({...state}, action.data);
+        return result;
     }
 
     case PostTypes.RECEIVED_POSTS: {
-        const posts = Object.values(action.data.posts) as Post[];
+        // posts reducer — reject non-post objects from bulk fetch
+        const posts = (Object.values(action.data.posts) as Post[]).filter(
+            (p) => !NON_POST_TYPES.has(p.type),
+        );
 
         if (posts.length === 0) {
             return state;
@@ -525,9 +539,24 @@ function handlePostReceived(nextState: any, post: Post, nestedPermalinkLevel?: n
             }
         });
 
-        currentState[post.id] = post;
+        // Preserve existing message content if incoming post has no content
+        // This handles cases where GetWikiPages returns pages without content for performance
+        const existingPost = currentState[post.id];
+        if (existingPost && existingPost.message && existingPost.message.trim() !== '' &&
+            (!post.message || post.message.trim() === '')) {
+            currentState[post.id] = {...post, message: existingPost.message};
+        } else {
+            currentState[post.id] = post;
+        }
     } else {
-        currentState[post.id] = removeUnneededMetadata(post);
+        // Preserve existing message content if incoming post has no content
+        const existingPost = currentState[post.id];
+        if (existingPost && existingPost.message && existingPost.message.trim() !== '' &&
+            (!post.message || post.message.trim() === '')) {
+            currentState[post.id] = {...removeUnneededMetadata(post), message: existingPost.message};
+        } else {
+            currentState[post.id] = removeUnneededMetadata(post);
+        }
     }
 
     // Delete any pending post that existed for this post
@@ -634,6 +663,11 @@ export function postsInChannel(state: Record<string, PostOrderBlock[]> = {}, act
         const post = action.data as Post;
 
         if (action.features?.crtEnabled && post.root_id) {
+            return state;
+        }
+
+        // Pages (and future boards cards) are not shown in the channel feed.
+        if (NON_POST_TYPES.has(post.type)) {
             return state;
         }
 
@@ -1213,9 +1247,20 @@ export function postsInThread(state: RelationOneToMany<Post, Post> = {}, action:
         const postsForThread = state[action.rootId] || [];
         const nextPostsForThread = [...postsForThread];
 
+        // Check if this is a page comment thread (inline comment with empty root_id)
+        const rootPost = prevPosts[action.rootId];
+        const isPageCommentThread = rootPost && rootPost.type === 'page_comment' && rootPost.root_id === '';
+
         for (const post of newPosts) {
-            if (post.root_id !== action.rootId) {
-                // Only store comments
+            if (isPageCommentThread) {
+                // For page comment threads: only include replies, NOT the root inline comment itself
+                const isReply = post.root_id === action.rootId;
+
+                if (!isReply) {
+                    continue;
+                }
+            } else if (post.root_id !== action.rootId) {
+                // Original logic for regular threads: only store comments
                 continue;
             }
 
