@@ -76,6 +76,7 @@ interface FormattingIconProps {
     onClick?: () => void;
     className?: string;
     disabled?: boolean;
+    isActive?: boolean;
 }
 
 const MAP_MARKDOWN_MODE_TO_ICON: Record<FormattingIconProps['mode'], React.FC<IconProps>> = {
@@ -115,17 +116,11 @@ const MAP_MARKDOWN_MODE_TO_KEYBOARD_SHORTCUTS: Record<FormattingIconProps['mode'
 };
 
 const FormattingIcon = (props: FormattingIconProps): JSX.Element => {
-    /**
-     * by passing in the otherProps spread we guarantee that accessibility
-     * properties like aria-label, etc. get added to the DOM
-     */
-    const {mode, onClick, ...otherProps} = props;
+    const {mode, onClick, isActive, className, ...otherProps} = props;
     const handleMouseDown = React.useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
-        // Keep the editor focused so formatting clicks do not disturb the textarea selection or scroll position.
         e.preventDefault();
     }, []);
 
-    /* get the correct Icon from the IconMap */
     const Icon = MAP_MARKDOWN_MODE_TO_ICON[mode];
     const {formatMessage} = useIntl();
     const ariaLabelDefinition = MAP_MARKDOWN_MODE_TO_ARIA_LABEL[mode];
@@ -138,6 +133,7 @@ const FormattingIcon = (props: FormattingIconProps): JSX.Element => {
             onClick={onClick}
             onMouseDown={handleMouseDown}
             aria-label={buttonAriaLabel}
+            className={isActive ? `${className || ''} active`.trim() : className}
             {...otherProps}
         >
             <Icon
