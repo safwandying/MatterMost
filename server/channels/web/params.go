@@ -47,6 +47,7 @@ type Params struct {
 	AppId                              string
 	Email                              string
 	Username                           string
+	AuthData                           string
 	TeamName                           string
 	ChannelName                        string
 	PreferenceName                     string
@@ -170,6 +171,7 @@ func ParamsFromRequest(r *http.Request) *Params {
 	params.AppId = props["app_id"]
 	params.Email = props["email"]
 	params.Username = props["username"]
+	params.AuthData = props["auth_data"]
 	params.TeamName = strings.ToLower(props["team_name"])
 	params.ChannelName = strings.ToLower(props["channel_name"])
 	params.Category = props["category"]
