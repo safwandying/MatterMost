@@ -38,21 +38,23 @@ const testUserAttributes: CustomProfileAttribute[] = [
         },
     },
     {
-        name: 'Work Email',
+        name: 'work_email',
         value: 'work@company.com',
         type: 'text',
         attrs: {
             value_type: 'email',
             visibility: 'when_set', // Ensure it's not synced
+            display_name: 'Work Email',
         },
     },
     {
-        name: 'Personal Website',
+        name: 'personal_website',
         value: 'https://johndoe.com',
         type: 'text',
         attrs: {
             value_type: 'url',
             visibility: 'when_set', // Ensure it's not synced
+            display_name: 'Personal Website',
         },
     },
     {
@@ -171,8 +173,9 @@ test.describe('System Console - Admin User Profile Editing', () => {
 
         // * Verify custom user attributes are present
         for (const field of testUserAttributes) {
+            const label = field.attrs?.display_name || field.name;
             await expect(
-                systemConsolePage.page.locator('label').filter({hasText: new RegExp(field.name)}),
+                systemConsolePage.page.locator('label').filter({hasText: new RegExp(label)}),
             ).toBeVisible();
         }
 

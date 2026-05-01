@@ -23,6 +23,8 @@ import type {UserPropertyField} from '@mattermost/types/properties';
 import * as Menu from 'components/menu';
 import WithTooltip from 'components/with_tooltip';
 
+import {getUserPropertyFieldLabel} from 'utils/properties';
+
 import './selector_menus.scss';
 
 // Define AttributeIcon outside the main component
@@ -76,8 +78,12 @@ const AttributeSelectorMenu = ({currentAttribute, availableAttributes, disabled,
     }, []); // setFilter is stable
 
     const options = useMemo(() => {
+        const q = filter.toLowerCase();
         return availableAttributes.filter((attr) => {
-            return attr.name.toLowerCase().includes(filter.toLowerCase());
+            return (
+                attr.name.toLowerCase().includes(q) ||
+                getUserPropertyFieldLabel(attr).toLowerCase().includes(q)
+            );
         });
     }, [availableAttributes, filter]);
 
@@ -89,6 +95,13 @@ const AttributeSelectorMenu = ({currentAttribute, availableAttributes, disabled,
     const selectedAttributeObject = useMemo(() => {
         return availableAttributes.find((attr) => attr.name === currentAttribute);
     }, [currentAttribute, availableAttributes]);
+
+    let selectedAttributeLabel;
+    if (selectedAttributeObject) {
+        selectedAttributeLabel = getUserPropertyFieldLabel(selectedAttributeObject);
+    } else {
+        selectedAttributeLabel = currentAttribute || formatMessage({id: 'admin.access_control.table_editor.selector.select_attribute', defaultMessage: 'Select attribute'});
+    }
 
     useEffect(() => {
         if (autoOpen && !prevAutoOpen.current) {
@@ -111,7 +124,7 @@ const AttributeSelectorMenu = ({currentAttribute, availableAttributes, disabled,
                 children: (
                     <>
                         <AttributeIcon attribute={selectedAttributeObject}/>
-                        {currentAttribute || formatMessage({id: 'admin.access_control.table_editor.selector.select_attribute', defaultMessage: 'Select attribute'})}
+                        {selectedAttributeLabel}
                     </>
                 ),
                 dataTestId: 'attributeSelectorMenuButton',
@@ -134,6 +147,9 @@ const AttributeSelectorMenu = ({currentAttribute, availableAttributes, disabled,
             />
             {options.map((option) => {
                 const {name} = option;
+
+                // hasSpaces checks the CEL identifier (name), not the display label.
+                // New fields cannot have spaces in name but leaving this check for backwards compatibility with grandfathered legacy fields.
                 const hasSpaces = name.includes(' ');
                 const isSynced = option.attrs?.ldap || option.attrs?.saml;
                 const isAdminManaged = option.attrs?.managed === 'admin';
@@ -148,7 +164,7 @@ const AttributeSelectorMenu = ({currentAttribute, availableAttributes, disabled,
                         forceCloseOnSelect={true}
                         aria-checked={name === currentAttribute}
                         onClick={hasSpaces ? undefined : () => handleAttributeChange(name)}
-                        labels={<span>{name}</span>}
+                        labels={<span>{getUserPropertyFieldLabel(option)}</span>}
                         disabled={hasSpaces || !allowed}
                         leadingElement={
                             <AttributeIcon
