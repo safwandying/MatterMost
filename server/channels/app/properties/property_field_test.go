@@ -13,63 +13,39 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRequiresAccessControlFailsClosed(t *testing.T) {
-	th := Setup(t)
+func TestHooksOnlyScopeToManagedGroups(t *testing.T) {
+	th := Setup(t).RegisterCPAPropertyGroup(t)
 	rctx := th.Context
 
-	// Use an unregistered group — this means any call to
-	// requiresAccessControl will fail to look up the group.
-	// The service must return an error rather than silently bypassing
-	// access control.
-	unregisteredGroupID := model.NewId()
+	// Operations on an unmanaged group should bypass the access control
+	// hook entirely and proceed directly to the store layer.
+	unmanagedGroup, err := th.service.RegisterPropertyGroup(&model.PropertyGroup{Name: "unmanaged_group", Version: model.PropertyGroupVersionV2})
+	require.NoError(t, err)
 
-	t.Run("CreatePropertyField returns error when group lookup fails", func(t *testing.T) {
+	t.Run("CreatePropertyField on unmanaged group bypasses hooks", func(t *testing.T) {
 		field := &model.PropertyField{
-			GroupID:    unregisteredGroupID,
-			Name:       "test-field",
+			GroupID:    unmanagedGroup.ID,
+			Name:       "test-field-" + model.NewId(),
 			Type:       model.PropertyFieldTypeText,
-			TargetType: "user",
+			ObjectType: model.PropertyFieldObjectTypeUser,
+			TargetType: string(model.PropertyFieldTargetLevelSystem),
 		}
-		_, err := th.service.CreatePropertyField(rctx, field)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to check access control")
+		result, err := th.service.CreatePropertyField(rctx, field)
+		require.NoError(t, err)
+		assert.NotEmpty(t, result.ID)
 	})
 
-	t.Run("GetPropertyField returns error when group lookup fails", func(t *testing.T) {
-		_, err := th.service.GetPropertyField(rctx, unregisteredGroupID, model.NewId())
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to check access control")
-	})
-
-	t.Run("GetPropertyFields returns error when group lookup fails", func(t *testing.T) {
-		_, err := th.service.GetPropertyFields(rctx, unregisteredGroupID, []string{model.NewId()})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to check access control")
-	})
-
-	t.Run("UpdatePropertyField returns error when group lookup fails", func(t *testing.T) {
-		field := &model.PropertyField{
-			ID:         model.NewId(),
-			GroupID:    unregisteredGroupID,
-			Name:       "test-field",
+	t.Run("GetPropertyField on unmanaged group bypasses hooks", func(t *testing.T) {
+		field := th.CreatePropertyFieldDirect(t, &model.PropertyField{
+			GroupID:    unmanagedGroup.ID,
+			Name:       "get-field-" + model.NewId(),
 			Type:       model.PropertyFieldTypeText,
-			TargetType: "user",
-		}
-		_, err := th.service.UpdatePropertyField(rctx, unregisteredGroupID, field)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to check access control")
-	})
-
-	t.Run("DeletePropertyField returns error when group lookup fails", func(t *testing.T) {
-		err := th.service.DeletePropertyField(rctx, unregisteredGroupID, model.NewId())
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to check access control")
-	})
-
-	t.Run("SearchPropertyFields returns error when group lookup fails", func(t *testing.T) {
-		_, err := th.service.SearchPropertyFields(rctx, unregisteredGroupID, model.PropertyFieldSearchOpts{})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to check access control")
+			ObjectType: model.PropertyFieldObjectTypeUser,
+			TargetType: string(model.PropertyFieldTargetLevelSystem),
+		})
+		result, err := th.service.GetPropertyField(rctx, unmanagedGroup.ID, field.ID)
+		require.NoError(t, err)
+		assert.Equal(t, field.ID, result.ID)
 	})
 }
 
@@ -616,18 +592,14 @@ func TestUpdatePropertyField(t *testing.T) {
 			},
 		})
 
-		// Update non-name fields (Type, Attrs)
-		field.Type = model.PropertyFieldTypeSelect
+		// Update non-name fields (Attrs only)
 		field.Attrs = map[string]any{
-			"options": []any{
-				map[string]any{"name": "a"},
-				map[string]any{"name": "b"},
-			},
+			"key": "updated",
 		}
 
 		result, err := th.service.UpdatePropertyField(rctx, groupID, field)
 		require.NoError(t, err)
-		assert.Equal(t, model.PropertyFieldTypeSelect, result.Type)
+		assert.Equal(t, "updated", result.Attrs["key"])
 	})
 
 	t.Run("updating name to non-conflicting value should succeed", func(t *testing.T) {
@@ -860,7 +832,7 @@ func TestUpdatePropertyField(t *testing.T) {
 		})
 
 		// Update with same name should succeed (no actual change to name)
-		field.Type = model.PropertyFieldTypeSelect // Change something else
+		field.Attrs = map[string]any{"key": "changed"} // Change something else
 		result, err := th.service.UpdatePropertyField(rctx, groupID, field)
 		require.NoError(t, err)
 		assert.Equal(t, "SameName", result.Name)
@@ -1112,8 +1084,8 @@ func TestLinkedPropertyFields(t *testing.T) {
 		require.NoError(t, err)
 
 		for _, linked := range []*model.PropertyField{updatedLinked1, updatedLinked2} {
-			opts := extractOptionIDs(linked.Attrs[model.PropertyFieldAttributeOptions])
-			expectedOpts := extractOptionIDs(newOptions)
+			opts := extractOptionIDList(linked.Attrs[model.PropertyFieldAttributeOptions])
+			expectedOpts := extractOptionIDList(newOptions)
 			assert.Equal(t, expectedOpts, opts)
 		}
 	})
@@ -1198,8 +1170,8 @@ func TestLinkedPropertyFields(t *testing.T) {
 		assert.Equal(t, source.Type, result.Type)
 
 		// Verify options are preserved after unlinking
-		sourceOpts := extractOptionIDs(source.Attrs[model.PropertyFieldAttributeOptions])
-		resultOpts := extractOptionIDs(result.Attrs[model.PropertyFieldAttributeOptions])
+		sourceOpts := extractOptionIDList(source.Attrs[model.PropertyFieldAttributeOptions])
+		resultOpts := extractOptionIDList(result.Attrs[model.PropertyFieldAttributeOptions])
 		require.NotEmpty(t, sourceOpts, "source should have options")
 		assert.Equal(t, sourceOpts, resultOpts, "options should be preserved after unlinking")
 	})
@@ -1362,7 +1334,7 @@ func TestLinkedPropertyFields(t *testing.T) {
 		updatedLinked, err := th.service.GetPropertyField(rctx, group.ID, linked.ID)
 		require.NoError(t, err)
 
-		linkedOptIDs := extractOptionIDs(updatedLinked.Attrs[model.PropertyFieldAttributeOptions])
+		linkedOptIDs := extractOptionIDList(updatedLinked.Attrs[model.PropertyFieldAttributeOptions])
 		assert.Equal(t, []string{optAID, optCID}, linkedOptIDs, "option B should be removed from linked field")
 
 		// Verify option content (names, colors) was propagated correctly

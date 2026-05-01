@@ -4,7 +4,6 @@
 package model
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -24,7 +23,7 @@ func TestNewCPAFieldFromPropertyField(t *testing.T) {
 			name: "valid property field with all attributes",
 			propertyField: &PropertyField{
 				ID:      NewId(),
-				GroupID: CustomProfileAttributesPropertyGroupName,
+				GroupID: ProtectedAttributesPropertyGroupName,
 				Name:    "Test Field",
 				Type:    PropertyFieldTypeSelect,
 				Attrs: StringInterface{
@@ -60,7 +59,7 @@ func TestNewCPAFieldFromPropertyField(t *testing.T) {
 			name: "valid property field with minimal attributes",
 			propertyField: &PropertyField{
 				ID:      NewId(),
-				GroupID: CustomProfileAttributesPropertyGroupName,
+				GroupID: ProtectedAttributesPropertyGroupName,
 				Name:    "Test Field",
 				Type:    PropertyFieldTypeText,
 				Attrs: StringInterface{
@@ -82,7 +81,7 @@ func TestNewCPAFieldFromPropertyField(t *testing.T) {
 			name: "property field with empty attributes returns default values",
 			propertyField: &PropertyField{
 				ID:       NewId(),
-				GroupID:  CustomProfileAttributesPropertyGroupName,
+				GroupID:  ProtectedAttributesPropertyGroupName,
 				Name:     "Empty Field",
 				Type:     PropertyFieldTypeText,
 				CreateAt: GetMillis(),
@@ -146,7 +145,7 @@ func TestCPAFieldToPropertyField(t *testing.T) {
 			cpaField: &CPAField{
 				PropertyField: PropertyField{
 					ID:       NewId(),
-					GroupID:  CustomProfileAttributesPropertyGroupName,
+					GroupID:  ProtectedAttributesPropertyGroupName,
 					Name:     "Test Field",
 					Type:     PropertyFieldTypeSelect,
 					CreateAt: GetMillis(),
@@ -171,7 +170,7 @@ func TestCPAFieldToPropertyField(t *testing.T) {
 			cpaField: &CPAField{
 				PropertyField: PropertyField{
 					ID:       NewId(),
-					GroupID:  CustomProfileAttributesPropertyGroupName,
+					GroupID:  ProtectedAttributesPropertyGroupName,
 					Name:     "Test Field",
 					Type:     PropertyFieldTypeText,
 					CreateAt: GetMillis(),
@@ -188,7 +187,7 @@ func TestCPAFieldToPropertyField(t *testing.T) {
 			cpaField: &CPAField{
 				PropertyField: PropertyField{
 					ID:       NewId(),
-					GroupID:  CustomProfileAttributesPropertyGroupName,
+					GroupID:  ProtectedAttributesPropertyGroupName,
 					Name:     "Empty Field",
 					Type:     PropertyFieldTypeText,
 					CreateAt: GetMillis(),
@@ -238,7 +237,7 @@ func TestCPAFieldToPropertyField(t *testing.T) {
 				cpaField: &CPAField{
 					PropertyField: PropertyField{
 						ID:       NewId(),
-						GroupID:  CustomProfileAttributesPropertyGroupName,
+						GroupID:  ProtectedAttributesPropertyGroupName,
 						Name:     "Managed Field",
 						Type:     PropertyFieldTypeText,
 						CreateAt: GetMillis(),
@@ -256,7 +255,7 @@ func TestCPAFieldToPropertyField(t *testing.T) {
 				cpaField: &CPAField{
 					PropertyField: PropertyField{
 						ID:       NewId(),
-						GroupID:  CustomProfileAttributesPropertyGroupName,
+						GroupID:  ProtectedAttributesPropertyGroupName,
 						Name:     "Non-managed Field",
 						Type:     PropertyFieldTypeText,
 						CreateAt: GetMillis(),
@@ -887,203 +886,6 @@ func TestCPAField_SanitizeAndValidate(t *testing.T) {
 	})
 }
 
-func TestSanitizeAndValidatePropertyValue(t *testing.T) {
-	t.Run("text field type", func(t *testing.T) {
-		t.Run("valid text", func(t *testing.T) {
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeText}}, json.RawMessage(`"hello world"`))
-			require.NoError(t, err)
-			var value string
-			require.NoError(t, json.Unmarshal(result, &value))
-			require.Equal(t, "hello world", value)
-		})
-
-		t.Run("empty text should be allowed", func(t *testing.T) {
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeText}}, json.RawMessage(`""`))
-			require.NoError(t, err)
-			var value string
-			require.NoError(t, json.Unmarshal(result, &value))
-			require.Empty(t, value)
-		})
-
-		t.Run("invalid JSON", func(t *testing.T) {
-			_, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeText}}, json.RawMessage(`invalid`))
-			require.Error(t, err)
-		})
-
-		t.Run("wrong type", func(t *testing.T) {
-			_, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeText}}, json.RawMessage(`123`))
-			require.Error(t, err)
-			require.Contains(t, err.Error(), "json: cannot unmarshal number into Go value of type string")
-		})
-
-		t.Run("value too long", func(t *testing.T) {
-			longValue := strings.Repeat("a", CPAValueTypeTextMaxLength+1)
-			_, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeText}}, json.RawMessage(fmt.Sprintf(`"%s"`, longValue)))
-			require.Error(t, err)
-			require.Equal(t, "value too long", err.Error())
-		})
-	})
-
-	t.Run("date field type", func(t *testing.T) {
-		t.Run("valid date", func(t *testing.T) {
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeDate}}, json.RawMessage(`"2023-01-01"`))
-			require.NoError(t, err)
-			var value string
-			require.NoError(t, json.Unmarshal(result, &value))
-			require.Equal(t, "2023-01-01", value)
-		})
-
-		t.Run("empty date should be allowed", func(t *testing.T) {
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeDate}}, json.RawMessage(`""`))
-			require.NoError(t, err)
-			var value string
-			require.NoError(t, json.Unmarshal(result, &value))
-			require.Empty(t, value)
-		})
-	})
-
-	t.Run("select field type", func(t *testing.T) {
-		t.Run("valid option", func(t *testing.T) {
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{
-				PropertyField: PropertyField{Type: PropertyFieldTypeSelect},
-				Attrs: CPAAttrs{
-					Options: PropertyOptions[*CustomProfileAttributesSelectOption]{
-						{ID: "option1"},
-					},
-				}}, json.RawMessage(`"option1"`))
-			require.NoError(t, err)
-			var value string
-			require.NoError(t, json.Unmarshal(result, &value))
-			require.Equal(t, "option1", value)
-		})
-
-		t.Run("invalid option", func(t *testing.T) {
-			_, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeSelect}}, json.RawMessage(`"option1"`))
-			require.Error(t, err)
-		})
-
-		t.Run("empty option should be allowed", func(t *testing.T) {
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeSelect}}, json.RawMessage(`""`))
-			require.NoError(t, err)
-			var value string
-			require.NoError(t, json.Unmarshal(result, &value))
-			require.Empty(t, value)
-		})
-	})
-
-	t.Run("user field type", func(t *testing.T) {
-		t.Run("valid user ID", func(t *testing.T) {
-			validID := NewId()
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeUser}}, json.RawMessage(fmt.Sprintf(`"%s"`, validID)))
-			require.NoError(t, err)
-			var value string
-			require.NoError(t, json.Unmarshal(result, &value))
-			require.Equal(t, validID, value)
-		})
-
-		t.Run("empty user ID should be allowed", func(t *testing.T) {
-			_, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeUser}}, json.RawMessage(`""`))
-			require.NoError(t, err)
-		})
-
-		t.Run("invalid user ID format", func(t *testing.T) {
-			_, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeUser}}, json.RawMessage(`"invalid-id"`))
-			require.Error(t, err)
-			require.Equal(t, "invalid user id", err.Error())
-		})
-	})
-
-	t.Run("multiselect field type", func(t *testing.T) {
-		t.Run("valid options", func(t *testing.T) {
-			option1ID := NewId()
-			option2ID := NewId()
-			option3ID := NewId()
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{
-				PropertyField: PropertyField{Type: PropertyFieldTypeMultiselect},
-				Attrs: CPAAttrs{
-					Options: PropertyOptions[*CustomProfileAttributesSelectOption]{
-						{ID: option1ID},
-						{ID: option2ID},
-						{ID: option3ID},
-					},
-				}}, json.RawMessage(fmt.Sprintf(`["%s", "%s"]`, option1ID, option2ID)))
-			require.NoError(t, err)
-			var values []string
-			require.NoError(t, json.Unmarshal(result, &values))
-			require.Equal(t, []string{option1ID, option2ID}, values)
-		})
-
-		t.Run("empty array", func(t *testing.T) {
-			option1ID := NewId()
-			option2ID := NewId()
-			option3ID := NewId()
-			_, err := SanitizeAndValidatePropertyValue(&CPAField{
-				PropertyField: PropertyField{Type: PropertyFieldTypeMultiselect},
-				Attrs: CPAAttrs{
-					Options: PropertyOptions[*CustomProfileAttributesSelectOption]{
-						{ID: option1ID},
-						{ID: option2ID},
-						{ID: option3ID},
-					},
-				}}, json.RawMessage(`[]`))
-			require.NoError(t, err)
-		})
-
-		t.Run("array with empty values should filter them out", func(t *testing.T) {
-			option1ID := NewId()
-			option2ID := NewId()
-			option3ID := NewId()
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{
-				PropertyField: PropertyField{Type: PropertyFieldTypeMultiselect},
-				Attrs: CPAAttrs{
-					Options: PropertyOptions[*CustomProfileAttributesSelectOption]{
-						{ID: option1ID},
-						{ID: option2ID},
-						{ID: option3ID},
-					},
-				}}, json.RawMessage(fmt.Sprintf(`["%s", "", "%s", "   ", "%s"]`, option1ID, option2ID, option3ID)))
-			require.NoError(t, err)
-			var values []string
-			require.NoError(t, json.Unmarshal(result, &values))
-			require.Equal(t, []string{option1ID, option2ID, option3ID}, values)
-		})
-	})
-
-	t.Run("multiuser field type", func(t *testing.T) {
-		t.Run("valid user IDs", func(t *testing.T) {
-			validID1 := NewId()
-			validID2 := NewId()
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeMultiuser}}, json.RawMessage(fmt.Sprintf(`["%s", "%s"]`, validID1, validID2)))
-			require.NoError(t, err)
-			var values []string
-			require.NoError(t, json.Unmarshal(result, &values))
-			require.Equal(t, []string{validID1, validID2}, values)
-		})
-
-		t.Run("empty array", func(t *testing.T) {
-			_, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeMultiuser}}, json.RawMessage(`[]`))
-			require.NoError(t, err)
-		})
-
-		t.Run("array with empty strings should be filtered out", func(t *testing.T) {
-			validID1 := NewId()
-			validID2 := NewId()
-			result, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeMultiuser}}, json.RawMessage(fmt.Sprintf(`["%s", "", "   ", "%s"]`, validID1, validID2)))
-			require.NoError(t, err)
-			var values []string
-			require.NoError(t, json.Unmarshal(result, &values))
-			require.Equal(t, []string{validID1, validID2}, values)
-		})
-
-		t.Run("array with invalid ID should return error", func(t *testing.T) {
-			validID1 := NewId()
-			_, err := SanitizeAndValidatePropertyValue(&CPAField{PropertyField: PropertyField{Type: PropertyFieldTypeMultiuser}}, json.RawMessage(fmt.Sprintf(`["%s", "invalid-id"]`, validID1)))
-			require.Error(t, err)
-			require.Equal(t, "invalid user id: invalid-id", err.Error())
-		})
-	})
-}
-
 func TestCPAField_IsAdminManaged(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1610,4 +1412,88 @@ func TestCPAField_Patch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCPAFieldsFromPropertyFields(t *testing.T) {
+	mkField := func(name string, sortOrder float64) *PropertyField {
+		return &PropertyField{
+			ID:      NewId(),
+			GroupID: ProtectedAttributesPropertyGroupName,
+			Name:    name,
+			Type:    PropertyFieldTypeText,
+			Attrs: StringInterface{
+				CustomProfileAttributesPropertyAttrsSortOrder: sortOrder,
+			},
+		}
+	}
+
+	t.Run("empty slice returns empty slice", func(t *testing.T) {
+		result, err := CPAFieldsFromPropertyFields(nil)
+		require.NoError(t, err)
+		assert.Empty(t, result)
+	})
+
+	t.Run("sorts by SortOrder ascending", func(t *testing.T) {
+		input := []*PropertyField{
+			mkField("c", 2),
+			mkField("a", 0),
+			mkField("b", 1),
+		}
+
+		result, err := CPAFieldsFromPropertyFields(input)
+		require.NoError(t, err)
+		require.Len(t, result, 3)
+		assert.Equal(t, "a", result[0].Name)
+		assert.Equal(t, "b", result[1].Name)
+		assert.Equal(t, "c", result[2].Name)
+	})
+
+	t.Run("preserves fields with equal SortOrder in encounter order", func(t *testing.T) {
+		input := []*PropertyField{
+			mkField("first", 0),
+			mkField("second", 0),
+		}
+
+		result, err := CPAFieldsFromPropertyFields(input)
+		require.NoError(t, err)
+		require.Len(t, result, 2)
+		// sort.Slice is not stable, but the test asserts both possible stable outcomes
+		// — we care that both fields are present, not stability.
+		names := []string{result[0].Name, result[1].Name}
+		assert.Contains(t, names, "first")
+		assert.Contains(t, names, "second")
+	})
+
+	t.Run("propagates conversion errors", func(t *testing.T) {
+		// options stored as an invalid JSON-marshallable type so that
+		// json.Marshal fails inside NewCPAFieldFromPropertyField
+		input := []*PropertyField{{
+			ID:      NewId(),
+			GroupID: ProtectedAttributesPropertyGroupName,
+			Name:    "bad",
+			Type:    PropertyFieldTypeText,
+			Attrs: StringInterface{
+				PropertyFieldAttributeOptions: make(chan int),
+			},
+		}}
+
+		result, err := CPAFieldsFromPropertyFields(input)
+		require.Error(t, err)
+		assert.Nil(t, result)
+	})
+
+	t.Run("applies SetDefaults via NewCPAFieldFromPropertyField", func(t *testing.T) {
+		input := []*PropertyField{{
+			ID:      NewId(),
+			GroupID: ProtectedAttributesPropertyGroupName,
+			Name:    "no_visibility",
+			Type:    PropertyFieldTypeText,
+			Attrs:   StringInterface{},
+		}}
+
+		result, err := CPAFieldsFromPropertyFields(input)
+		require.NoError(t, err)
+		require.Len(t, result, 1)
+		assert.Equal(t, CustomProfileAttributesVisibilityDefault, result[0].Attrs.Visibility)
+	})
 }

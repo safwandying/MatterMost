@@ -9,14 +9,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/mattermost/mattermost/server/public/shared/request"
 )
 
 // cleanupCPAFields deletes all existing CPA fields to ensure a clean state
 func cleanupCPAFields(t *testing.T, th *TestHelper) {
 	t.Helper()
 
-	cpaID, err := th.App.CpaGroupID()
-	require.Nil(t, err)
+	cpaGroup, groupErr := th.App.GetPropertyGroup(request.TestContext(t), model.ProtectedAttributesPropertyGroupName)
+	require.Nil(t, groupErr)
+	cpaID := cpaGroup.ID
 
 	fields, searchErr := th.App.Srv().Store().PropertyField().SearchPropertyFields(model.PropertyFieldSearchOpts{
 		GroupID: cpaID,
@@ -32,6 +34,11 @@ func cleanupCPAFields(t *testing.T, th *TestHelper) {
 
 func TestPluginProperties(t *testing.T) {
 	th := Setup(t).InitBasic(t)
+
+	// Subtests that exercise the protected_attributes group require an
+	// Enterprise license because LicenseCheckHook gates that group.
+	th.App.Srv().SetLicense(model.NewTestLicenseSKU(model.LicenseShortSkuEnterprise))
+	t.Cleanup(func() { _ = th.App.Srv().RemoveLicense() })
 
 	t.Run("test property field methods", func(t *testing.T) {
 		groupName := model.NewId()
@@ -457,8 +464,9 @@ func TestPluginProperties(t *testing.T) {
 	t.Run("test plugin-created CPA field gets source_plugin_id", func(t *testing.T) {
 		cleanupCPAFields(t, th)
 
-		cpaID, err := th.App.CpaGroupID()
-		require.Nil(t, err)
+		cpaGroup, groupErr := th.App.GetPropertyGroup(request.TestContext(t), model.ProtectedAttributesPropertyGroupName)
+		require.Nil(t, groupErr)
+		cpaID := cpaGroup.ID
 
 		tearDown, pluginIDs, activationErrors := SetAppEnvironmentWithPlugins(t, []string{`
 			package main
@@ -476,9 +484,11 @@ func TestPluginProperties(t *testing.T) {
 			func (p *MyPlugin) OnActivate() error {
 				// Create a CPA field
 				field := &model.PropertyField{
-					GroupID: "` + cpaID + `",
-					Name:    "CPA Test Field",
-					Type:    model.PropertyFieldTypeText,
+					GroupID:    "` + cpaID + `",
+					Name:       "CPA Test Field",
+					Type:       model.PropertyFieldTypeText,
+					ObjectType: model.PropertyFieldObjectTypeUser,
+					TargetType: string(model.PropertyFieldTargetLevelSystem),
 				}
 
 				createdField, err := p.API.CreatePropertyField(field)
@@ -521,8 +531,9 @@ func TestPluginProperties(t *testing.T) {
 	t.Run("test plugin can update its own protected field", func(t *testing.T) {
 		cleanupCPAFields(t, th)
 
-		cpaID, err := th.App.CpaGroupID()
-		require.Nil(t, err)
+		cpaGroup, groupErr := th.App.GetPropertyGroup(request.TestContext(t), model.ProtectedAttributesPropertyGroupName)
+		require.Nil(t, groupErr)
+		cpaID := cpaGroup.ID
 
 		tearDown, pluginIDs, activationErrors := SetAppEnvironmentWithPlugins(t, []string{`
 			package main
@@ -540,9 +551,11 @@ func TestPluginProperties(t *testing.T) {
 			func (p *MyPlugin) OnActivate() error {
 				// Create a protected CPA field
 				field := &model.PropertyField{
-					GroupID: "` + cpaID + `",
-					Name:    "Protected Field",
-					Type:    model.PropertyFieldTypeText,
+					GroupID:    "` + cpaID + `",
+					Name:       "Protected Field",
+					Type:       model.PropertyFieldTypeText,
+					ObjectType: model.PropertyFieldObjectTypeUser,
+					TargetType: string(model.PropertyFieldTargetLevelSystem),
 					Attrs: map[string]any{
 						"protected": true,
 					},
@@ -585,8 +598,9 @@ func TestPluginProperties(t *testing.T) {
 	t.Run("test plugin cannot update another plugin's protected field", func(t *testing.T) {
 		cleanupCPAFields(t, th)
 
-		cpaID, err := th.App.CpaGroupID()
-		require.Nil(t, err)
+		cpaGroup, groupErr := th.App.GetPropertyGroup(request.TestContext(t), model.ProtectedAttributesPropertyGroupName)
+		require.Nil(t, groupErr)
+		cpaID := cpaGroup.ID
 
 		// Both plugins in same environment
 		tearDown, _, activationErrors := SetAppEnvironmentWithPlugins(t, []string{
@@ -607,9 +621,11 @@ func TestPluginProperties(t *testing.T) {
 			func (p *MyPlugin) OnActivate() error {
 				// Create a protected CPA field
 				field := &model.PropertyField{
-					GroupID: "` + cpaID + `",
-					Name:    "Plugin1 Protected Field",
-					Type:    model.PropertyFieldTypeText,
+					GroupID:    "` + cpaID + `",
+					Name:       "Plugin1 Protected Field",
+					Type:       model.PropertyFieldTypeText,
+					ObjectType: model.PropertyFieldObjectTypeUser,
+					TargetType: string(model.PropertyFieldTargetLevelSystem),
 					Attrs: map[string]any{
 						"protected": true,
 					},
@@ -685,8 +701,9 @@ func TestPluginProperties(t *testing.T) {
 	t.Run("test plugin can delete its own protected field", func(t *testing.T) {
 		cleanupCPAFields(t, th)
 
-		cpaID, err := th.App.CpaGroupID()
-		require.Nil(t, err)
+		cpaGroup, groupErr := th.App.GetPropertyGroup(request.TestContext(t), model.ProtectedAttributesPropertyGroupName)
+		require.Nil(t, groupErr)
+		cpaID := cpaGroup.ID
 
 		tearDown, pluginIDs, activationErrors := SetAppEnvironmentWithPlugins(t, []string{`
 			package main
@@ -704,9 +721,11 @@ func TestPluginProperties(t *testing.T) {
 			func (p *MyPlugin) OnActivate() error {
 				// Create a protected CPA field
 				field := &model.PropertyField{
-					GroupID: "` + cpaID + `",
-					Name:    "Field To Delete",
-					Type:    model.PropertyFieldTypeText,
+					GroupID:    "` + cpaID + `",
+					Name:       "Field To Delete",
+					Type:       model.PropertyFieldTypeText,
+					ObjectType: model.PropertyFieldObjectTypeUser,
+					TargetType: string(model.PropertyFieldTargetLevelSystem),
 					Attrs: map[string]any{
 						"protected": true,
 					},
@@ -744,8 +763,9 @@ func TestPluginProperties(t *testing.T) {
 	t.Run("test plugin cannot delete another plugin's protected field", func(t *testing.T) {
 		cleanupCPAFields(t, th)
 
-		cpaID, err := th.App.CpaGroupID()
-		require.Nil(t, err)
+		cpaGroup, groupErr := th.App.GetPropertyGroup(request.TestContext(t), model.ProtectedAttributesPropertyGroupName)
+		require.Nil(t, groupErr)
+		cpaID := cpaGroup.ID
 
 		// Both plugins in same environment
 		tearDown, _, activationErrors := SetAppEnvironmentWithPlugins(t, []string{
@@ -765,9 +785,11 @@ func TestPluginProperties(t *testing.T) {
 
 			func (p *MyPlugin) OnActivate() error {
 				field := &model.PropertyField{
-					GroupID: "` + cpaID + `",
-					Name:    "Plugin1 Field To Keep",
-					Type:    model.PropertyFieldTypeText,
+					GroupID:    "` + cpaID + `",
+					Name:       "Plugin1 Field To Keep",
+					Type:       model.PropertyFieldTypeText,
+					ObjectType: model.PropertyFieldObjectTypeUser,
+					TargetType: string(model.PropertyFieldTargetLevelSystem),
 					Attrs: map[string]any{
 						"protected": true,
 					},
@@ -842,8 +864,9 @@ func TestPluginProperties(t *testing.T) {
 	t.Run("test plugin can update values for its own protected field", func(t *testing.T) {
 		cleanupCPAFields(t, th)
 
-		cpaID, err := th.App.CpaGroupID()
-		require.Nil(t, err)
+		cpaGroup, groupErr := th.App.GetPropertyGroup(request.TestContext(t), model.ProtectedAttributesPropertyGroupName)
+		require.Nil(t, groupErr)
+		cpaID := cpaGroup.ID
 
 		tearDown, pluginIDs, activationErrors := SetAppEnvironmentWithPlugins(t, []string{`
 			package main
@@ -861,9 +884,11 @@ func TestPluginProperties(t *testing.T) {
 			func (p *MyPlugin) OnActivate() error {
 				// Create a protected CPA field
 				field := &model.PropertyField{
-					GroupID: "` + cpaID + `",
-					Name:    "Protected Field With Values",
-					Type:    model.PropertyFieldTypeText,
+					GroupID:    "` + cpaID + `",
+					Name:       "Protected Field With Values",
+					Type:       model.PropertyFieldTypeText,
+					ObjectType: model.PropertyFieldObjectTypeUser,
+					TargetType: string(model.PropertyFieldTargetLevelSystem),
 					Attrs: map[string]any{
 						"protected": true,
 					},
@@ -921,8 +946,9 @@ func TestPluginProperties(t *testing.T) {
 	t.Run("test plugin cannot update values for another plugin's protected field", func(t *testing.T) {
 		cleanupCPAFields(t, th)
 
-		cpaID, err := th.App.CpaGroupID()
-		require.Nil(t, err)
+		cpaGroup, groupErr := th.App.GetPropertyGroup(request.TestContext(t), model.ProtectedAttributesPropertyGroupName)
+		require.Nil(t, groupErr)
+		cpaID := cpaGroup.ID
 
 		testTargetID := model.NewId()
 
@@ -944,9 +970,11 @@ func TestPluginProperties(t *testing.T) {
 
 			func (p *MyPlugin) OnActivate() error {
 				field := &model.PropertyField{
-					GroupID: "` + cpaID + `",
-					Name:    "Plugin1 Field With Protected Values",
-					Type:    model.PropertyFieldTypeText,
+					GroupID:    "` + cpaID + `",
+					Name:       "Plugin1 Field With Protected Values",
+					Type:       model.PropertyFieldTypeText,
+					ObjectType: model.PropertyFieldObjectTypeUser,
+					TargetType: string(model.PropertyFieldTargetLevelSystem),
 					Attrs: map[string]any{
 						"protected": true,
 					},
@@ -1043,8 +1071,9 @@ func TestPluginProperties(t *testing.T) {
 	t.Run("test plugin can modify non-protected CPA fields from other plugins", func(t *testing.T) {
 		cleanupCPAFields(t, th)
 
-		cpaID, err := th.App.CpaGroupID()
-		require.Nil(t, err)
+		cpaGroup, groupErr := th.App.GetPropertyGroup(request.TestContext(t), model.ProtectedAttributesPropertyGroupName)
+		require.Nil(t, groupErr)
+		cpaID := cpaGroup.ID
 
 		// Both plugins in same environment
 		tearDown, _, activationErrors := SetAppEnvironmentWithPlugins(t, []string{
@@ -1064,9 +1093,11 @@ func TestPluginProperties(t *testing.T) {
 
 			func (p *MyPlugin) OnActivate() error {
 				field := &model.PropertyField{
-					GroupID: "` + cpaID + `",
-					Name:    "Non-Protected Field",
-					Type:    model.PropertyFieldTypeText,
+					GroupID:    "` + cpaID + `",
+					Name:       "Non-Protected Field",
+					Type:       model.PropertyFieldTypeText,
+					ObjectType: model.PropertyFieldObjectTypeUser,
+					TargetType: string(model.PropertyFieldTargetLevelSystem),
 					// Note: protected is not set
 				}
 
@@ -1136,8 +1167,11 @@ func TestPluginProperties(t *testing.T) {
 		require.NoError(t, activationErrors[1])
 
 		// Verify the field was actually updated
-		rctx := th.emptyContextWithCallerID(anonymousCallerId)
-		updatedFields, appErr := th.App.ListCPAFields(rctx)
+		updatedFields, appErr := th.App.SearchPropertyFields(request.TestContext(t), cpaID, model.PropertyFieldSearchOpts{
+			GroupID:    cpaID,
+			ObjectType: model.PropertyFieldObjectTypeUser,
+			PerPage:    model.ProtectedAttributesGroupFieldLimit + 5,
+		})
 		require.Nil(t, appErr)
 		var fieldWasUpdated bool
 		for _, field := range updatedFields {
