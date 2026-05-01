@@ -255,6 +255,25 @@ func (a *App) CreatePost(rctx request.CTX, post *model.Post, channel *model.Chan
 		post.AddProp(model.PostPropsFromOAuthApp, "true")
 	}
 
+	// Strip inline_actions unless BOTH the post author is a bot (DB-verified)
+	// AND the session is an integration (bot token / PAT / OAuth app). Either
+	// signal alone is insufficient: a regular user with a PAT could otherwise
+	// craft a post that phishes other channel members' identity to an
+	// attacker-controlled URL on click, and a non-integration admin session
+	// could post-as-bot with the same effect. Do NOT trust from_webhook /
+	// from_plugin props here — they can be forged by regular users when
+	// hardened mode is off.
+	//
+	// This block runs only on the REST-API user-post path. Incoming webhooks
+	// (CreateWebhookPost) and plugins (PluginAPI.CreatePost) call CreatePost
+	// or CreatePostMissingChannel directly, bypassing CreatePostAsUser, and
+	// are unaffected by this strip.
+	if post.GetProp(model.PostPropsInlineActions) != nil {
+		if !user.IsBot || !rctx.Session().IsIntegration() {
+			post.DelProp(model.PostPropsInlineActions)
+		}
+	}
+
 	var ephemeralPost *model.Post
 	if post.Type == "" {
 		if hasPermission, _ := a.HasPermissionToChannel(rctx, user.Id, channel.Id, model.PermissionUseChannelMentions); !hasPermission {
@@ -704,6 +723,13 @@ func (a *App) SendEphemeralPost(rctx request.CTX, userID string, post *model.Pos
 		post.SetProps(make(model.StringInterface))
 	}
 
+	// inline_actions cannot be resolved on click for ephemeral posts (no DB
+	// row, no per-action cookie transport). Drop the prop here so the client
+	// doesn't render a non-functional button.
+	if post.GetProp(model.PostPropsInlineActions) != nil {
+		post.DelProp(model.PostPropsInlineActions)
+	}
+
 	post.GenerateActionIds()
 	message := model.NewWebSocketEvent(model.WebsocketEventEphemeralMessage, "", post.ChannelId, userID, nil, "")
 	post = a.PreparePostForClientWithEmbedsAndImages(rctx, post, &model.PreparePostForClientOpts{IsNewPost: true, IncludePriority: true})
@@ -736,6 +762,13 @@ func (a *App) UpdateEphemeralPost(rctx request.CTX, userID string, post *model.P
 	post.UpdateAt = model.GetMillis()
 	if post.GetProps() == nil {
 		post.SetProps(make(model.StringInterface))
+	}
+
+	// inline_actions cannot be resolved on click for ephemeral posts (no DB
+	// row, no per-action cookie transport). Drop the prop here so the client
+	// doesn't render a non-functional button.
+	if post.GetProp(model.PostPropsInlineActions) != nil {
+		post.DelProp(model.PostPropsInlineActions)
 	}
 
 	post.GenerateActionIds()
@@ -855,6 +888,21 @@ func (a *App) UpdatePost(rctx request.CTX, receivedUpdatedPost *model.Post, upda
 		newPost.IsPinned = receivedUpdatedPost.IsPinned
 		newPost.HasReactions = receivedUpdatedPost.HasReactions
 		newPost.SetProps(receivedUpdatedPost.GetProps())
+
+		// inline_actions can only be modified by trusted paths that have
+		// pre-validated the new value (AllowInlineActionsUpdate). Session
+		// type is intentionally not a sufficient signal: a PAT/OAuth session
+		// from a regular user would otherwise bypass the freeze and inject
+		// inline_actions on edit, since from_bot on the original post is
+		// user-forgeable. All other callers keep whatever inline_actions
+		// the original post had (or none).
+		if !updatePostOptions.AllowInlineActionsUpdate {
+			if oldVal, ok := oldPost.GetProps()[model.PostPropsInlineActions]; ok {
+				newPost.AddProp(model.PostPropsInlineActions, oldVal)
+			} else {
+				newPost.DelProp(model.PostPropsInlineActions)
+			}
+		}
 
 		var fileIds []string
 		fileIds, appErr = a.processPostFileChanges(rctx, receivedUpdatedPost, oldPost, updatePostOptions)
