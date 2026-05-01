@@ -4,6 +4,7 @@
 package storetest
 
 import (
+	"context"
 	"database/sql"
 	"time"
 
@@ -153,6 +154,12 @@ func (s *Store) GetAppliedMigrations() ([]model.AppliedMigration, error) {
 func (s *Store) TotalMasterDbConnections() int { return 1 }
 func (s *Store) TotalReadDbConnections() int   { return 1 }
 func (s *Store) TotalSearchDbConnections() int { return 1 }
+func (s *Store) MasterDBStats() sql.DBStats {
+	return sql.DBStats{}
+}
+func (s *Store) ReplicaDBStats() sql.DBStats {
+	return sql.DBStats{}
+}
 func (s *Store) CheckIntegrity() <-chan model.IntegrityCheckResult {
 	return make(chan model.IntegrityCheckResult)
 }
@@ -187,6 +194,10 @@ func (s *Store) GetSchemaDefinition() (*model.SupportPacketDatabaseSchema, error
 	return &model.SupportPacketDatabaseSchema{
 		Tables: []model.DatabaseTable{},
 	}, nil
+}
+
+func (s *Store) GetSupportPacketDatabaseDiagnostics(_ context.Context) (*model.SupportPacketDatabaseDiagnostics, error) {
+	return &model.SupportPacketDatabaseDiagnostics{}, nil
 }
 
 func (s *Store) AssertExpectations(t mock.TestingT) bool {

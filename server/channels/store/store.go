@@ -79,6 +79,9 @@ type Store interface {
 	TotalMasterDbConnections() int
 	TotalReadDbConnections() int
 	TotalSearchDbConnections() int
+	MasterDBStats() sql.DBStats
+	ReplicaDBStats() sql.DBStats
+	GetSupportPacketDatabaseDiagnostics(ctx context.Context) (*model.SupportPacketDatabaseDiagnostics, error)
 	ReplicaLagTime() error
 	ReplicaLagAbs() error
 	CheckIntegrity() <-chan model.IntegrityCheckResult
