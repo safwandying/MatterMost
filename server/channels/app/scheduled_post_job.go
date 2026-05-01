@@ -92,10 +92,10 @@ func (a *App) ProcessScheduledPosts(rctx request.CTX) {
 
 	// once all scheduled posts are processed, we need to update and close the old ones
 	// as we don't process pending scheduled posts more than 24 hours old.
-	if err := a.Srv().Store().ScheduledPost().UpdateOldScheduledPosts(beforeTime); err != nil {
+	if err := a.Srv().Store().ScheduledPost().UpdateOldScheduledPosts(afterTime); err != nil {
 		rctx.Logger().Error(
 			"App.ProcessScheduledPosts: failed to update old scheduled posts",
-			mlog.Int("before_time", beforeTime),
+			mlog.Int("before_time", afterTime),
 			mlog.Err(err),
 		)
 	}
@@ -104,7 +104,7 @@ func (a *App) ProcessScheduledPosts(rctx request.CTX) {
 // processScheduledPostBatch processes one batch
 func (a *App) processScheduledPostBatch(rctx request.CTX, scheduledPosts []*model.ScheduledPost) error {
 	var failedScheduledPosts []*model.ScheduledPost
-	var successfulScheduledPostIDs []string
+	var successfulScheduledPosts []*model.ScheduledPost
 
 	for i := range scheduledPosts {
 		scheduledPost, err := a.postScheduledPost(rctx, scheduledPosts[i])
@@ -114,10 +114,10 @@ func (a *App) processScheduledPostBatch(rctx request.CTX, scheduledPosts []*mode
 			continue
 		}
 
-		successfulScheduledPostIDs = append(successfulScheduledPostIDs, scheduledPost.Id)
+		successfulScheduledPosts = append(successfulScheduledPosts, scheduledPost)
 	}
 
-	if err := a.handleSuccessfulScheduledPosts(rctx, successfulScheduledPostIDs); err != nil {
+	if err := a.handleSuccessfulScheduledPosts(rctx, successfulScheduledPosts); err != nil {
 		return errors.Wrap(err, "App.processScheduledPostBatch: failed to handle successfully posted scheduled posts")
 	}
 
@@ -206,9 +206,6 @@ func (a *App) postScheduledPost(rctx request.CTX, scheduledPost *model.Scheduled
 		scheduledPost.ErrorCode = model.ScheduledPostErrorUnknownError
 		return scheduledPost, appErr
 	}
-
-	// send the WS event to delete the just posted scheduledPost from list
-	a.PublishScheduledPostEvent(rctx, model.WebsocketScheduledPostDeleted, scheduledPost, "")
 
 	return scheduledPost, nil
 }
@@ -342,18 +339,55 @@ func (a *App) canPostScheduledPost(rctx request.CTX, scheduledPost *model.Schedu
 	return "", nil
 }
 
-func (a *App) handleSuccessfulScheduledPosts(rctx request.CTX, successfulScheduledPostIDs []string) error {
-	if len(successfulScheduledPostIDs) > 0 {
-		// Successfully posted scheduled posts can be safely permanently deleted as no data is lost.
+func (a *App) handleSuccessfulScheduledPosts(rctx request.CTX, successfulScheduledPosts []*model.ScheduledPost) error {
+	var toDelete []string
+	var deletedScheduledPosts []*model.ScheduledPost
+	var recurringScheduledPosts []*model.ScheduledPost
+	now := model.GetMillis()
+
+	for _, sp := range successfulScheduledPosts {
+		if sp.RepeatType == model.ScheduledPostRepeatTypeWeekly && sp.RepeatTimezone != "" {
+			sp.ScheduledAt = model.AdvanceWeeklyScheduledNextOccurrence(sp.ScheduledAt, sp.RepeatTimezone, now)
+			sp.ErrorCode = ""
+			sp.ProcessedAt = 0
+			recurringScheduledPosts = append(recurringScheduledPosts, sp)
+			continue
+		}
+
+		toDelete = append(toDelete, sp.Id)
+		deletedScheduledPosts = append(deletedScheduledPosts, sp)
+	}
+
+	if len(recurringScheduledPosts) > 0 {
+		if err := a.Srv().Store().ScheduledPost().UpdateRecurringScheduledPosts(recurringScheduledPosts); err != nil {
+			rctx.Logger().Error(
+				"App.handleSuccessfulScheduledPosts: failed to advance recurring scheduled posts",
+				mlog.Int("recurring_scheduled_post_count", len(recurringScheduledPosts)),
+				mlog.Err(err),
+			)
+			return errors.Wrap(err, "App.handleSuccessfulScheduledPosts: failed to advance recurring scheduled posts")
+		}
+
+		for _, sp := range recurringScheduledPosts {
+			a.PublishScheduledPostEvent(rctx, model.WebsocketScheduledPostUpdated, sp, "")
+		}
+	}
+
+	if len(toDelete) > 0 {
+		// Successfully posted one-shot scheduled posts can be safely permanently deleted as no data is lost.
 		// The data is moved into the posts table.
-		err := a.Srv().Store().ScheduledPost().PermanentlyDeleteScheduledPosts(successfulScheduledPostIDs)
+		err := a.Srv().Store().ScheduledPost().PermanentlyDeleteScheduledPosts(toDelete)
 		if err != nil {
 			rctx.Logger().Error(
 				"App.handleSuccessfulScheduledPosts: failed to delete successfully posted scheduled posts",
-				mlog.Int("successfully_posted_count", len(successfulScheduledPostIDs)),
+				mlog.Int("successfully_posted_count", len(toDelete)),
 				mlog.Err(err),
 			)
 			return errors.Wrap(err, "App.handleSuccessfulScheduledPosts: failed to delete successfully posted scheduled posts")
+		}
+
+		for _, sp := range deletedScheduledPosts {
+			a.PublishScheduledPostEvent(rctx, model.WebsocketScheduledPostDeleted, sp, "")
 		}
 	}
 
@@ -362,6 +396,7 @@ func (a *App) handleSuccessfulScheduledPosts(rctx request.CTX, successfulSchedul
 
 func (a *App) handleFailedScheduledPosts(rctx request.CTX, failedScheduledPosts []*model.ScheduledPost) {
 	for _, failedScheduledPost := range failedScheduledPosts {
+		failedScheduledPost.ProcessedAt = model.GetMillis()
 		err := a.Srv().Store().ScheduledPost().UpdatedScheduledPost(failedScheduledPost)
 		if err != nil {
 			// we intentionally don't stop on error as its possible to continue updating other scheduled posts
