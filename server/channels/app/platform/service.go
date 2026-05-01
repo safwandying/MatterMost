@@ -96,7 +96,8 @@ type PlatformService struct {
 
 	esWatcher *searchEngineWatcher
 
-	ldapDiagnostic einterfaces.LdapDiagnosticInterface
+	ldapDiagnostic          einterfaces.LdapDiagnosticInterface
+	supportPacketDiagnostic einterfaces.SupportPacketDiagnosticInterface
 
 	Jobs *jobs.JobServer
 
@@ -533,6 +534,9 @@ func (ps *PlatformService) initEnterprise() {
 	if ldapDiagnosticInterface != nil {
 		ps.ldapDiagnostic = ldapDiagnosticInterface(ps)
 	}
+	if supportPacketDiagnosticInterface != nil {
+		ps.supportPacketDiagnostic = supportPacketDiagnosticInterface(ps)
+	}
 
 	if licenseInterface != nil {
 		ps.licenseManager = licenseInterface(ps)
@@ -665,6 +669,10 @@ func (ps *PlatformService) ExportFileBackend() filestore.FileBackend {
 
 func (ps *PlatformService) LdapDiagnostic() einterfaces.LdapDiagnosticInterface {
 	return ps.ldapDiagnostic
+}
+
+func (ps *PlatformService) SupportPacketDiagnostic() einterfaces.SupportPacketDiagnosticInterface {
+	return ps.supportPacketDiagnostic
 }
 
 // DatabaseTypeAndSchemaVersion returns the database type and current version of the schema

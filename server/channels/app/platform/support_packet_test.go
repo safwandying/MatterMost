@@ -25,6 +25,7 @@ import (
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/shared/mlog"
+	"github.com/mattermost/mattermost/server/public/shared/request"
 	"github.com/mattermost/mattermost/server/v8/channels/testlib"
 	"github.com/mattermost/mattermost/server/v8/config"
 	emocks "github.com/mattermost/mattermost/server/v8/einterfaces/mocks"
@@ -698,6 +699,135 @@ func TestGetSupportPacketDiagnostics(t *testing.T) {
 		assert.Equal(t, model.StatusFail, packet.Notifications.Email.Status)
 		assert.NotEmpty(t, packet.Notifications.Email.Error)
 	})
+
+	t.Run("oauth providers disabled", func(t *testing.T) {
+		th.Service.UpdateConfig(func(cfg *model.Config) {
+			cfg.GitLabSettings.Enable = model.NewPointer(false)
+			cfg.GoogleSettings.Enable = model.NewPointer(false)
+			cfg.Office365Settings.Enable = model.NewPointer(false)
+			cfg.OpenIdSettings.Enable = model.NewPointer(false)
+		})
+
+		packet := getDiagnostics(t)
+
+		assert.Equal(t, model.StatusDisabled, packet.OAuthProviders.GitLab.Status)
+		assert.Equal(t, model.StatusDisabled, packet.OAuthProviders.Google.Status)
+		assert.Equal(t, model.StatusDisabled, packet.OAuthProviders.Office365.Status)
+		assert.Equal(t, model.StatusDisabled, packet.OAuthProviders.OpenID.Status)
+	})
+
+	t.Run("oauth token endpoint providers reachable", func(t *testing.T) {
+		tokenEndpointServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer tokenEndpointServer.Close()
+
+		tokenEndpoint := tokenEndpointServer.URL + "/oauth/token"
+		th.Service.UpdateConfig(func(cfg *model.Config) {
+			cfg.GitLabSettings.Enable = model.NewPointer(true)
+			cfg.GitLabSettings.TokenEndpoint = model.NewPointer(tokenEndpoint)
+			cfg.GoogleSettings.Enable = model.NewPointer(true)
+			cfg.GoogleSettings.TokenEndpoint = model.NewPointer(tokenEndpoint)
+			cfg.Office365Settings.Enable = model.NewPointer(true)
+			cfg.Office365Settings.TokenEndpoint = model.NewPointer(tokenEndpoint)
+		})
+		t.Cleanup(func() {
+			th.Service.UpdateConfig(func(cfg *model.Config) {
+				cfg.GitLabSettings.Enable = model.NewPointer(false)
+				cfg.GoogleSettings.Enable = model.NewPointer(false)
+				cfg.Office365Settings.Enable = model.NewPointer(false)
+			})
+		})
+
+		packet := getDiagnostics(t)
+
+		assert.Equal(t, model.StatusOk, packet.OAuthProviders.GitLab.Status)
+		assert.Empty(t, packet.OAuthProviders.GitLab.Error)
+		assert.Equal(t, model.StatusOk, packet.OAuthProviders.Google.Status)
+		assert.Empty(t, packet.OAuthProviders.Google.Error)
+		assert.Equal(t, model.StatusOk, packet.OAuthProviders.Office365.Status)
+		assert.Empty(t, packet.OAuthProviders.Office365.Error)
+	})
+
+	t.Run("oauth token endpoint providers unreachable", func(t *testing.T) {
+		th.Service.UpdateConfig(func(cfg *model.Config) {
+			cfg.GitLabSettings.Enable = model.NewPointer(true)
+			cfg.GitLabSettings.TokenEndpoint = model.NewPointer("http://localhost:1/oauth/token")
+			cfg.GoogleSettings.Enable = model.NewPointer(true)
+			cfg.GoogleSettings.TokenEndpoint = model.NewPointer("http://localhost:1/oauth/token")
+			cfg.Office365Settings.Enable = model.NewPointer(true)
+			cfg.Office365Settings.TokenEndpoint = model.NewPointer("http://localhost:1/oauth/token")
+		})
+		t.Cleanup(func() {
+			th.Service.UpdateConfig(func(cfg *model.Config) {
+				cfg.GitLabSettings.Enable = model.NewPointer(false)
+				cfg.GoogleSettings.Enable = model.NewPointer(false)
+				cfg.Office365Settings.Enable = model.NewPointer(false)
+			})
+		})
+
+		packet := getDiagnostics(t)
+
+		assert.Equal(t, model.StatusFail, packet.OAuthProviders.GitLab.Status)
+		assert.NotEmpty(t, packet.OAuthProviders.GitLab.Error)
+		assert.Equal(t, model.StatusFail, packet.OAuthProviders.Google.Status)
+		assert.NotEmpty(t, packet.OAuthProviders.Google.Error)
+		assert.Equal(t, model.StatusFail, packet.OAuthProviders.Office365.Status)
+		assert.NotEmpty(t, packet.OAuthProviders.Office365.Error)
+	})
+
+	t.Run("openid provider reachable with discovery issuer", func(t *testing.T) {
+		discoveryEndpointServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			require.Equal(t, "/.well-known/openid-configuration", r.URL.Path)
+			w.Header().Set("Content-Type", "application/json")
+			_, writeErr := w.Write([]byte(`{"issuer":"https://idp.example.com"}`))
+			require.NoError(t, writeErr)
+		}))
+		defer discoveryEndpointServer.Close()
+
+		discoveryEndpoint := discoveryEndpointServer.URL + "/.well-known/openid-configuration"
+		th.Service.UpdateConfig(func(cfg *model.Config) {
+			cfg.OpenIdSettings.Enable = model.NewPointer(true)
+			cfg.OpenIdSettings.DiscoveryEndpoint = model.NewPointer(discoveryEndpoint)
+		})
+		t.Cleanup(func() {
+			th.Service.UpdateConfig(func(cfg *model.Config) {
+				cfg.OpenIdSettings.Enable = model.NewPointer(false)
+				cfg.OpenIdSettings.DiscoveryEndpoint = model.NewPointer("")
+			})
+		})
+
+		packet := getDiagnostics(t)
+
+		assert.Equal(t, model.StatusOk, packet.OAuthProviders.OpenID.Status)
+		assert.Empty(t, packet.OAuthProviders.OpenID.Error)
+	})
+
+	t.Run("openid provider discovery endpoint failure", func(t *testing.T) {
+		discoveryEndpointServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, writeErr := w.Write([]byte(`{}`))
+			require.NoError(t, writeErr)
+		}))
+		defer discoveryEndpointServer.Close()
+
+		discoveryEndpoint := discoveryEndpointServer.URL + "/.well-known/openid-configuration"
+		th.Service.UpdateConfig(func(cfg *model.Config) {
+			cfg.OpenIdSettings.Enable = model.NewPointer(true)
+			cfg.OpenIdSettings.DiscoveryEndpoint = model.NewPointer(discoveryEndpoint)
+		})
+		t.Cleanup(func() {
+			th.Service.UpdateConfig(func(cfg *model.Config) {
+				cfg.OpenIdSettings.Enable = model.NewPointer(false)
+				cfg.OpenIdSettings.DiscoveryEndpoint = model.NewPointer("")
+			})
+		})
+
+		packet := getDiagnostics(t)
+
+		assert.Equal(t, model.StatusFail, packet.OAuthProviders.OpenID.Status)
+		assert.Contains(t, packet.OAuthProviders.OpenID.Error, "missing issuer")
+	})
 }
 
 func TestGetSanitizedConfigFile(t *testing.T) {
@@ -875,4 +1005,114 @@ func TestDetectSAMLProviderType(t *testing.T) {
 			assert.Equal(t, tt.expectedProvider, result)
 		})
 	}
+}
+
+func TestGetOAuthProviderStatusForTokenEndpoint(t *testing.T) {
+	t.Run("disabled provider", func(t *testing.T) {
+		status := getOAuthProviderStatusForTokenEndpoint(t.Context(), false, "")
+		assert.Equal(t, model.StatusDisabled, status.Status)
+		assert.Empty(t, status.Error)
+	})
+
+	t.Run("reachable token endpoint host", func(t *testing.T) {
+		tokenEndpointServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer tokenEndpointServer.Close()
+
+		status := getOAuthProviderStatusForTokenEndpoint(t.Context(), true, tokenEndpointServer.URL+"/oauth/token")
+		assert.Equal(t, model.StatusOk, status.Status)
+		assert.Empty(t, status.Error)
+	})
+
+	t.Run("unreachable token endpoint host", func(t *testing.T) {
+		status := getOAuthProviderStatusForTokenEndpoint(t.Context(), true, "http://localhost:1/oauth/token")
+		assert.Equal(t, model.StatusFail, status.Status)
+		assert.NotEmpty(t, status.Error)
+	})
+}
+
+func TestGetOpenIDProviderStatus(t *testing.T) {
+	t.Run("disabled provider", func(t *testing.T) {
+		status := getOpenIDProviderStatus(t.Context(), false, "")
+		assert.Equal(t, model.StatusDisabled, status.Status)
+		assert.Empty(t, status.Error)
+	})
+
+	t.Run("reachable discovery endpoint with issuer", func(t *testing.T) {
+		discoveryEndpointServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, writeErr := w.Write([]byte(`{"issuer":"https://idp.example.com"}`))
+			require.NoError(t, writeErr)
+		}))
+		defer discoveryEndpointServer.Close()
+
+		status := getOpenIDProviderStatus(t.Context(), true, discoveryEndpointServer.URL+"/.well-known/openid-configuration")
+		assert.Equal(t, model.StatusOk, status.Status)
+		assert.Empty(t, status.Error)
+	})
+
+	t.Run("discovery endpoint missing issuer", func(t *testing.T) {
+		discoveryEndpointServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, writeErr := w.Write([]byte(`{}`))
+			require.NoError(t, writeErr)
+		}))
+		defer discoveryEndpointServer.Close()
+
+		status := getOpenIDProviderStatus(t.Context(), true, discoveryEndpointServer.URL+"/.well-known/openid-configuration")
+		assert.Equal(t, model.StatusFail, status.Status)
+		assert.Contains(t, status.Error, "missing issuer")
+	})
+}
+
+type oauthDiagnosticStub struct {
+	status model.OAuthProviders
+}
+
+func (o *oauthDiagnosticStub) GetOAuthProvidersStatus(_ request.CTX, _ *model.Config) model.OAuthProviders {
+	return o.status
+}
+
+func TestGetOAuthProvidersDiagnosticsForSupportPacket(t *testing.T) {
+	t.Run("falls back to local token endpoint probe when enterprise hook is unavailable", func(t *testing.T) {
+		tokenEndpointServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer tokenEndpointServer.Close()
+
+		cfg := &model.Config{}
+		cfg.SetDefaults()
+		cfg.GitLabSettings.Enable = model.NewPointer(true)
+		cfg.GitLabSettings.TokenEndpoint = model.NewPointer(tokenEndpointServer.URL + "/oauth/token")
+		cfg.GoogleSettings.Enable = model.NewPointer(false)
+		cfg.Office365Settings.Enable = model.NewPointer(false)
+		cfg.OpenIdSettings.Enable = model.NewPointer(false)
+
+		status := getOAuthProvidersDiagnosticsForSupportPacket(
+			t.Context(),
+			nil,
+			cfg,
+		)
+		assert.Equal(t, model.StatusOk, status.GitLab.Status)
+		assert.Equal(t, model.StatusDisabled, status.Google.Status)
+		assert.Equal(t, model.StatusDisabled, status.Office365.Status)
+		assert.Equal(t, model.StatusDisabled, status.OpenID.Status)
+	})
+
+	t.Run("uses enterprise hook when available", func(t *testing.T) {
+		expected := model.OAuthProviders{
+			GitLab: model.OAuthProviderStatus{Status: model.StatusOk},
+			Google: model.OAuthProviderStatus{Status: model.StatusFail, Error: "google down"},
+		}
+		cfg := &model.Config{}
+		cfg.SetDefaults()
+
+		status := getOAuthProvidersDiagnosticsForSupportPacket(
+			t.Context(),
+			&oauthDiagnosticStub{status: expected},
+			cfg,
+		)
+		assert.Equal(t, expected, status)
+	})
 }

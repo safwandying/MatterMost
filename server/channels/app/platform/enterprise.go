@@ -26,6 +26,12 @@ func RegisterLdapDiagnosticInterface(f func(*PlatformService) einterfaces.LdapDi
 	ldapDiagnosticInterface = f
 }
 
+var supportPacketDiagnosticInterface func(*PlatformService) einterfaces.SupportPacketDiagnosticInterface
+
+func RegisterSupportPacketDiagnosticsInterface(f func(*PlatformService) einterfaces.SupportPacketDiagnosticInterface) {
+	supportPacketDiagnosticInterface = f
+}
+
 var licenseInterface func(*PlatformService) einterfaces.LicenseInterface
 
 func RegisterLicenseInterface(f func(*PlatformService) einterfaces.LicenseInterface) {
