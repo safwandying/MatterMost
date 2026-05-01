@@ -625,27 +625,29 @@ func (a *App) hasPropertyFieldScopeAccess(rctx request.CTX, userID string, field
 	return false
 }
 
+// isFileUploadPolicyActive returns true when all three conditions hold:
+// the access-control service is wired up, ABAC is enabled, and the
+// PermissionPolicies feature flag is on.  Both file-upload helpers gate on
+// this check, so adding a new guard here is the only change needed.
+func (a *App) isFileUploadPolicyActive() bool {
+	return a.Srv().Channels().AccessControl != nil &&
+		*a.Config().AccessControlSettings.EnableAttributeBasedAccessControl &&
+		a.Config().FeatureFlags.PermissionPolicies
+}
+
 // HasPermissionToFileAction evaluates whether the user is allowed to perform the
 // given file action (e.g. upload_file_attachment, download_file_attachment) on
 // a channel, based on ABAC permission policies.
 // Returns true if allowed (or if ABAC is not active), false if denied.
 func (a *App) HasPermissionToFileAction(rctx request.CTX, userID string, roles string, channelID string, action string) bool {
+	if !a.isFileUploadPolicyActive() {
+		return true
+	}
+
 	acs := a.Srv().Channels().AccessControl
-	if acs == nil {
-		return true
-	}
-
-	if !*a.Config().AccessControlSettings.EnableAttributeBasedAccessControl {
-		return true
-	}
-
-	if !a.Config().FeatureFlags.PermissionPolicies {
-		return true
-	}
-
 	subject, appErr := a.BuildAccessControlSubject(rctx, userID, roles)
 	if appErr != nil {
-		rctx.Logger().Info("Failed to build ABAC subject for file action evaluation",
+		rctx.Logger().Warn("Failed to build ABAC subject for file action evaluation",
 			mlog.String("user_id", userID),
 			mlog.String("action", action),
 			mlog.Err(appErr),
@@ -672,4 +674,51 @@ func (a *App) HasPermissionToFileAction(rctx request.CTX, userID string, roles s
 	}
 
 	return decision.Decision
+}
+
+// SetFileUploadRestrictedOnMembers stamps FileUploadRestricted on each membership
+// in the slice.  The ABAC subject is built once and reused across all channels
+// to avoid N attribute lookups; AccessEvaluation is still called per channel so
+// that channel-scoped policies can be supported in the future.
+func (a *App) SetFileUploadRestrictedOnMembers(rctx request.CTX, userID string, roles string, members model.ChannelMembers) {
+	if !a.isFileUploadPolicyActive() {
+		return
+	}
+
+	acs := a.Srv().Channels().AccessControl
+	subject, appErr := a.BuildAccessControlSubject(rctx, userID, roles)
+	if appErr != nil {
+		rctx.Logger().Warn("Failed to build ABAC subject for file upload evaluation",
+			mlog.String("user_id", userID),
+			mlog.Err(appErr),
+		)
+		for i := range members {
+			members[i].FileUploadRestricted = true
+			members[i].FileUploadRestrictionEvaluated = true
+		}
+		return
+	}
+
+	for i := range members {
+		decision, evalErr := acs.AccessEvaluation(rctx, model.AccessRequest{
+			Subject: *subject,
+			Resource: model.Resource{
+				Type: model.AccessControlPolicyTypeChannel,
+				ID:   members[i].ChannelId,
+			},
+			Action: model.AccessControlPolicyActionUploadFileAttachment,
+		})
+		if evalErr != nil {
+			rctx.Logger().Debug("ABAC upload evaluation failed, denying by default",
+				mlog.String("user_id", userID),
+				mlog.String("channel_id", members[i].ChannelId),
+				mlog.Err(evalErr),
+			)
+			members[i].FileUploadRestricted = true
+			members[i].FileUploadRestrictionEvaluated = true
+			continue
+		}
+		members[i].FileUploadRestricted = !decision.Decision
+		members[i].FileUploadRestrictionEvaluated = true
+	}
 }
