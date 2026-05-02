@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mattermost/mattermost/server/public/model"
-	"github.com/mattermost/mattermost/server/v8/channels/store/sqlstore"
 	"github.com/mattermost/mattermost/server/v8/channels/store/storetest/mocks"
 )
 
@@ -20,7 +19,7 @@ func TestRestoreManageOAuthPermissionMigration(t *testing.T) {
 
 	th := SetupWithStoreMock(t)
 
-	migrationMap, err := th.App.getRestoreManageOAuthPermissionMigration()
+	migrationMap, err := getRestoreManageOAuthPermissionMigration()
 	require.NoError(t, err)
 
 	systemAdminRole := &model.Role{
@@ -70,7 +69,7 @@ func TestAddManageAgentPermissionsMigration(t *testing.T) {
 
 	th := SetupWithStoreMock(t)
 
-	migrationMap, err := th.App.getAddManageAgentPermissionsMigration()
+	migrationMap, err := getAddManageAgentPermissionsMigration()
 	require.NoError(t, err)
 
 	systemAdminRole := &model.Role{
@@ -376,7 +375,7 @@ func TestApplyPermissionsMapToSchemeRole(t *testing.T) {
 
 	for _, tc := range tt {
 		t.Run(tc.Name, func(t *testing.T) {
-			result := applyPermissionsMap(&model.Role{Name: schemeRoleName, DisplayName: sqlstore.SchemeRoleDisplayNameTeamAdmin}, tc.RoleMap, tc.TranslationMap)
+			result := applyPermissionsMap(&model.Role{Name: schemeRoleName, DisplayName: model.SchemeRoleDisplayNameTeamAdmin}, tc.RoleMap, tc.TranslationMap)
 			assert.ElementsMatch(t, tc.ExpectedResult, result)
 		})
 	}
