@@ -432,6 +432,11 @@ export function notifyMe(title: string, body: string, channelId: string, teamId:
             const result = await dispatch(showNotification({
                 title,
                 body,
+
+                // Use the channel id as the notification tag so per-channel notifications
+                // coalesce in the OS shelf (one badge per conversation, not one per message)
+                // and so that no message content reaches the tag field. See #36297 / MM-68537.
+                tag: channelId,
                 requireInteraction: false,
                 silent,
                 onClick: () => {
