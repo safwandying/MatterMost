@@ -32,6 +32,7 @@ func newSqlUserAccessTokenStore(sqlStore *SqlStore) store.UserAccessTokenStore {
 			"UserAccessTokens.UserId",
 			"UserAccessTokens.Description",
 			"UserAccessTokens.IsActive",
+			"UserAccessTokens.ExpiresAt",
 		).
 		From("UserAccessTokens")
 
@@ -46,8 +47,8 @@ func (s SqlUserAccessTokenStore) Save(token *model.UserAccessToken) (*model.User
 	}
 
 	query, args, err := s.getQueryBuilder().Insert("UserAccessTokens").
-		Columns("Id", "Token", "UserId", "Description", "IsActive").
-		Values(token.Id, token.Token, token.UserId, token.Description, token.IsActive).
+		Columns("Id", "Token", "UserId", "Description", "IsActive", "ExpiresAt").
+		Values(token.Id, token.Token, token.UserId, token.Description, token.IsActive, token.ExpiresAt).
 		ToSql()
 	if err != nil {
 		return nil, errors.Wrap(err, "UserAccessToken_tosql")
@@ -229,6 +230,123 @@ func (s SqlUserAccessTokenStore) UpdateTokenDisable(tokenId string) (err error) 
 		return errors.Wrap(err, "commit_transaction")
 	}
 	return nil
+}
+
+// GetExpiredBefore returns active tokens whose non-zero ExpiresAt is less than
+// or equal to the provided cutoff (Unix milliseconds), up to the given limit.
+// The secret Token column is intentionally NOT selected — callers use the
+// returned rows for metadata (audit logging, deletion) only.
+//
+// A non-positive limit returns an empty slice without hitting the DB rather
+// than relying on the int -> uint64 cast (which would otherwise wrap a
+// negative value into an enormous unsigned limit and effectively disable the
+// bound).
+func (s SqlUserAccessTokenStore) GetExpiredBefore(cutoff int64, limit int) ([]*model.UserAccessToken, error) {
+	tokens := []*model.UserAccessToken{}
+
+	if limit <= 0 {
+		return tokens, nil
+	}
+
+	query := s.getQueryBuilder().
+		Select(
+			"UserAccessTokens.Id",
+			"UserAccessTokens.UserId",
+			"UserAccessTokens.Description",
+			"UserAccessTokens.IsActive",
+			"UserAccessTokens.ExpiresAt",
+		).
+		From("UserAccessTokens").
+		Where(sq.Gt{"UserAccessTokens.ExpiresAt": 0}).
+		Where(sq.LtOrEq{"UserAccessTokens.ExpiresAt": cutoff}).
+		Where(sq.Eq{"UserAccessTokens.IsActive": true}).
+		OrderBy("UserAccessTokens.ExpiresAt ASC").
+		Limit(uint64(limit))
+
+	if err := s.GetReplica().SelectBuilder(&tokens, query); err != nil {
+		return nil, errors.Wrap(err, "failed to find expired UserAccessTokens")
+	}
+
+	return tokens, nil
+}
+
+// DeleteByIds deletes the tokens identified by tokenIDs along with any sessions
+// minted from those tokens, all within a single transaction. It returns the
+// number of UserAccessTokens rows actually deleted. Callers that need audit
+// records for each deletion should pair this with GetExpiredBefore so that the
+// set of deleted tokens exactly matches the set that was audited.
+func (s SqlUserAccessTokenStore) DeleteByIds(tokenIDs []string) (deleted int64, err error) {
+	if len(tokenIDs) == 0 {
+		return 0, nil
+	}
+
+	transaction, beginErr := s.GetMaster().Beginx()
+	if beginErr != nil {
+		err = errors.Wrap(beginErr, "begin_transaction")
+		return
+	}
+	// Named returns let finalizeTransactionX append a rollback error to `err`
+	// via merror.Append on the way out. All error paths below assign the
+	// named `err` and use a bare `return` so the deferred call sees and can
+	// augment the final error returned to the caller.
+	defer finalizeTransactionX(transaction, &err)
+
+	args := idsToArgs(tokenIDs)
+	ph := placeholders(len(tokenIDs))
+
+	sessionsQuery := "DELETE FROM Sessions s USING UserAccessTokens o WHERE o.Token = s.Token AND o.Id IN (" + ph + ")"
+	if _, sErr := transaction.Exec(sessionsQuery, args...); sErr != nil {
+		err = errors.Wrap(sErr, "failed to delete Sessions for UserAccessTokens")
+		return
+	}
+
+	res, execErr := transaction.Exec("DELETE FROM UserAccessTokens WHERE Id IN ("+ph+")", args...)
+	if execErr != nil {
+		err = errors.Wrap(execErr, "failed to delete UserAccessTokens")
+		return
+	}
+
+	rowCount, rErr := res.RowsAffected()
+	if rErr != nil {
+		// Surface the failure rather than silently returning 0 — callers rely
+		// on the count for telemetry/auditing and a swallowed driver error
+		// would be misleading.
+		err = errors.Wrap(rErr, "failed to read RowsAffected for UserAccessTokens delete")
+		return
+	}
+
+	if cErr := transaction.Commit(); cErr != nil {
+		err = errors.Wrap(cErr, "commit_transaction")
+		return
+	}
+
+	deleted = rowCount
+	return
+}
+
+// placeholders returns "?, ?, ..." with n placeholders. The SQL store's
+// driver rewrites `?` to the dialect-specific placeholder via the query
+// wrapper, matching the style used elsewhere in this file.
+func placeholders(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	buf := make([]byte, 0, 2*n)
+	for i := range n {
+		if i > 0 {
+			buf = append(buf, ',', ' ')
+		}
+		buf = append(buf, '?')
+	}
+	return string(buf)
+}
+
+func idsToArgs(ids []string) []any {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	return args
 }
 
 func (s SqlUserAccessTokenStore) deleteSessionsAndDisableToken(transaction *sqlxTxWrapper, tokenId string) error {
