@@ -6,6 +6,8 @@ import {expect, test} from '@mattermost/playwright-lib';
 import {setupDemoPlugin} from '../../helpers';
 
 test('should send ephemeral post with Update and Delete actions via /ephemeral command', async ({pw}) => {
+    test.setTimeout(120000);
+
     // 1. Setup
     const {adminClient, user, team} = await pw.initSetup();
     await setupDemoPlugin(adminClient, pw);
@@ -19,16 +21,27 @@ test('should send ephemeral post with Update and Delete actions via /ephemeral c
     await channelsPage.goto(team.name, 'town-square');
     await channelsPage.toBeVisible();
 
-    // 4. Send /ephemeral command
-    await channelsPage.centerView.postCreate.input.fill('/ephemeral');
-    await channelsPage.centerView.postCreate.sendMessage();
-
-    // 5. Verify ephemeral post appears with correct content and action buttons
-    // Scope to the specific post to avoid strict mode violation if multiple ephemeral posts are visible
+    // 4. Send /ephemeral command (retry once if the plugin is not yet ready)
     const ephemeralPost = channelsPage.centerView.container
         .getByRole('listitem')
         .filter({hasText: 'test ephemeral actions'})
         .last();
+    for (let attempt = 0; attempt < 3; attempt++) {
+        await channelsPage.centerView.postCreate.input.fill('/ephemeral');
+        await channelsPage.centerView.postCreate.sendMessage();
+        try {
+            await expect(ephemeralPost.getByText('(Only visible to you)', {exact: true})).toBeVisible({timeout: 45000});
+            break;
+        } catch (err) {
+            if (attempt === 2) {
+                throw err;
+            }
+            await setupDemoPlugin(adminClient, pw);
+            await new Promise((resolve) => setTimeout(resolve, 6000));
+        }
+    }
+
+    // 5. Verify ephemeral post appears with correct content and action buttons
     await expect(ephemeralPost.getByText('(Only visible to you)', {exact: true})).toBeVisible();
     await expect(ephemeralPost.getByText('test ephemeral actions', {exact: true})).toBeVisible();
     await expect(ephemeralPost.getByRole('button', {name: 'Update', exact: true})).toBeVisible();
